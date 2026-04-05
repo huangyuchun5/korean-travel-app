@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
-<title>한국어 여행 — 韓語旅遊隨身聽 (藥師加強版)</title>
+<title>한국어 여행 — 韓語旅遊隨身聽 (真實翻譯版)</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=Noto+Sans+KR:wght@300;400;500;700&family=Noto+Sans+TC:wght@300;400;500;700&display=swap" rel="stylesheet">
 
 <link rel="manifest" href="manifest.json">
@@ -67,6 +67,7 @@ header{position:sticky;top:0;z-index:300;background:rgba(244,241,236,.9);backdro
 .tx-row{display:flex;gap:8px;align-items:flex-end}
 .tx-input{flex:1;border:1.5px solid var(--border);background:var(--bg2);border-radius:var(--radius-sm);padding:10px 14px;font-size:14px;color:var(--ink);resize:none;outline:none;transition:border-color var(--trans);min-height:44px;max-height:120px;overflow-y:auto;line-height:1.5}
 .tx-go{border:none;background:var(--blue);color:#fff;border-radius:var(--radius-sm);padding:0 18px;height:44px;font-size:13px;font-weight:700;display:flex;align-items:center;gap:6px;transition:var(--trans);white-space:nowrap;flex-shrink:0}
+.tx-go:disabled{background:var(--border2);cursor:not-allowed;}
 .tx-result{margin-top:14px;display:none;animation:fadeIn .25s ease}
 .tx-result.show{display:block}
 @keyframes fadeIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
@@ -75,6 +76,10 @@ header{position:sticky;top:0;z-index:300;background:rgba(244,241,236,.9);backdro
 .tx-actions{display:flex;gap:8px}
 .tx-act-btn{border:1.5px solid var(--border);background:var(--surface2);color:var(--ink2);font-size:12px;font-weight:700;padding:6px 14px;border-radius:20px;transition:var(--trans)}
 .tx-act-btn.save-btn{border-color:var(--green);color:var(--green);background:var(--green-lt)}
+.tx-loading{display:none;align-items:center;gap:8px;font-size:13px;color:var(--blue);margin-top:10px;font-weight:bold;}
+.tx-loading.show{display:flex}
+.tx-error{display:none;margin-top:10px;color:var(--red);font-size:13px;font-weight:600;}
+.tx-error.show{display:block}
 
 /* learn card */
 .learn-list{display:flex;flex-direction:column;gap:9px}
@@ -93,12 +98,12 @@ header{position:sticky;top:0;z-index:300;background:rgba(244,241,236,.9);backdro
 .flip-card{perspective:1100px;height:140px;cursor:pointer}
 .flip-inner{width:100%;height:100%;position:relative;transform-style:preserve-3d;transition:transform var(--flip-dur) cubic-bezier(.4,2.2,.55,.9)}
 .flip-card.flipped .flip-inner{transform:rotateY(180deg)}
-.flip-front,.flip-back{position:absolute;inset:0;backface-visibility:hidden;border-radius:var(--radius);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px}
+.flip-front,.flip-back{position:absolute;inset:0;backface-visibility:hidden;border-radius:var(--radius);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;text-align:center;}
 .flip-front{background:var(--surface);border:1.5px solid var(--border)}
 .flip-back{background:var(--blue-lt);border:1.5px solid var(--blue-mid);transform:rotateY(180deg)}
 
 /* toast */
-#toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:8px 20px;border-radius:30px;font-size:12px;opacity:0;transition:0.3s;z-index:999}
+#toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:8px 20px;border-radius:30px;font-size:12px;opacity:0;transition:0.3s;z-index:999;box-shadow:var(--shadow-md);}
 #toast.show{opacity:1}
 </style>
 </head>
@@ -131,11 +136,13 @@ header{position:sticky;top:0;z-index:300;background:rgba(244,241,236,.9);backdro
   </div>
 
   <div class="translate-box" id="txBox">
-    <div class="tx-label">🔍 智慧翻譯 (演示模式)</div>
+    <div class="tx-label">🔍 即時智慧翻譯</div>
     <div class="tx-row">
       <textarea class="tx-input" id="txInput" placeholder="輸入中文，例如：藥局在哪裡？" rows="1"></textarea>
       <button class="tx-go" id="txGo">翻譯 ▶</button>
     </div>
+    <div class="tx-loading" id="txLoading">🔄 正在連線 Google 翻譯...</div>
+    <div class="tx-error" id="txError"></div>
     <div class="tx-result" id="txResult">
       <div class="tx-kr" id="txKr"></div>
       <div class="tx-ro" id="txRo"></div>
@@ -193,32 +200,81 @@ let S={
   txPend: null
 };
 
-// 模擬翻譯功能 (不連線 API)
-function doTranslate(){
+// ⭐ 真實 Google 翻譯 API 連線功能 ⭐
+async function doTranslate(){
   const text=document.getElementById('txInput').value.trim();
-  if(!text){toast('請輸入內容');return}
+  if(!text){toast('請輸入中文內容');return;}
   
-  // 1. 先從現有資料庫找 (精確比對)
+  const goBtn = document.getElementById('txGo');
+  const loading = document.getElementById('txLoading');
+  const resultBox = document.getElementById('txResult');
+  const errorBox = document.getElementById('txError');
+  
+  // UI 狀態：準備連線
+  goBtn.disabled = true;
+  loading.classList.add('show');
+  resultBox.classList.remove('show');
+  errorBox.classList.remove('show');
+
+  // 1. 先查本地資料庫，如果有就秒回
   let found = null;
   Object.values(S.cats).forEach(cat => {
-    const item = cat.items.find(it => it.zh.includes(text) || text.includes(it.zh));
-    if(item) found = item;
+    const item = cat.items.find(it => it.zh === text || it.zh.includes(text));
+    if(item && !found) found = item;
   });
 
   if(found){
-    showResult(found.zh, found.kr, found.ro);
-    toast('從庫存中找到匹配項目！');
-  } else {
-    // 2. 找不到就回傳模擬翻譯
-    showResult(text, "한국어 번역 결과입니다", "Hangugeo beonyok gyeolgwaimnida");
-    toast('模擬翻譯完成 (展示模式)');
+    setTimeout(() => {
+      showResult(text, found.kr, found.ro);
+      loading.classList.remove('show');
+      goBtn.disabled = false;
+      toast('從內建常用語找到結果！');
+    }, 400); // 假裝思考一下
+    return;
+  }
+
+  // 2. 本地找不到，連線 Google 翻譯
+  try {
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=zh-TW&tl=ko&dt=t&dt=rm&q=${encodeURIComponent(text)}`;
+    const response = await fetch(url);
+    const data = await response.json();
+    
+    // 解析 Google 回傳的陣列
+    let krText = '';
+    if (data[0]) {
+      data[0].forEach(part => { if(part[0]) krText += part[0]; });
+    }
+    
+    // 尋找羅馬拼音 (通常在陣列的後半段)
+    let roText = '';
+    if (data[0] && data[0].length > 0) {
+      const lastItem = data[0][data[0].length - 1];
+      if (lastItem && lastItem.length > 3 && lastItem[3]) {
+        roText = lastItem[3]; // Google API 拼音位置 A
+      } else if (lastItem && lastItem.length > 2 && lastItem[2]) {
+        roText = lastItem[2]; // Google API 拼音位置 B
+      }
+    }
+
+    if (!krText) throw new Error("無翻譯結果");
+
+    showResult(text, krText, roText);
+    toast('即時翻譯成功！');
+
+  } catch (error) {
+    console.error(error);
+    errorBox.textContent = '❌ 翻譯失敗，請檢查網路連線。';
+    errorBox.classList.add('show');
+  } finally {
+    loading.classList.remove('show');
+    goBtn.disabled = false;
   }
 }
 
 function showResult(zh, kr, ro){
   S.txPend = {zh, kr, ro};
   document.getElementById('txKr').textContent=kr;
-  document.getElementById('txRo').textContent=ro;
+  document.getElementById('txRo').textContent=ro || '';
   document.getElementById('txResult').classList.add('show');
 }
 
@@ -226,8 +282,8 @@ function speak(text, btn){
   const utt=new SpeechSynthesisUtterance(text);
   utt.lang='ko-KR';
   utt.rate=S.rate;
-  btn.classList.add('playing');
-  utt.onend=()=>btn.classList.remove('playing');
+  if(btn) btn.classList.add('playing');
+  utt.onend=()=>{ if(btn) btn.classList.remove('playing'); }
   speechSynthesis.speak(utt);
 }
 
@@ -266,7 +322,7 @@ function renderCards(){
     items.forEach(it=>{
       const fc=document.createElement('div');
       fc.className='flip-card';
-      fc.innerHTML=`<div class="flip-inner"><div class="flip-front">${it.zh}</div><div class="flip-back">${it.kr}<br><small>${it.ro}</small></div></div>`;
+      fc.innerHTML=`<div class="flip-inner"><div class="flip-front"><strong>${it.zh}</strong></div><div class="flip-back">${it.kr}<br><small>${it.ro}</small></div></div>`;
       fc.onclick=()=>fc.classList.toggle('flipped');
       grid.appendChild(fc);
     });
